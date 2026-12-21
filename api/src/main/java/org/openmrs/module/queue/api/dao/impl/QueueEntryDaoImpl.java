@@ -29,8 +29,10 @@ import org.hibernate.criterion.Order;
 import org.hibernate.criterion.Projections;
 import org.hibernate.criterion.Restrictions;
 import org.hibernate.criterion.Subqueries;
+import org.hibernate.query.NativeQuery;
 import org.openmrs.Patient;
 import org.openmrs.module.queue.api.dao.QueueEntryDao;
+import org.openmrs.module.queue.api.search.QueueEntryBoardCriteria;
 import org.openmrs.module.queue.api.search.QueueEntrySearchCriteria;
 import org.openmrs.module.queue.model.Queue;
 import org.openmrs.module.queue.model.QueueEntry;
@@ -157,6 +159,123 @@ public class QueueEntryDaoImpl extends AbstractBaseQueueDaoImpl<QueueEntry> impl
 		
 		int rowsUpdated = query.executeUpdate();
 		return rowsUpdated > 0;
+	}
+	
+	/** Separates the fields of one item in a concatenated list column */
+	public static final String FIELD_SEPARATOR = "\u001f";
+	
+	/** Separates the items of a concatenated list column */
+	public static final String ITEM_SEPARATOR = "\u001e";
+	
+	/**
+	 * Columns of {@link #getQueueEntryBoardRows}, in order. List columns (identifiers, attributes,
+	 * programs) are items joined by {@link #ITEM_SEPARATOR}, fields by {@link #FIELD_SEPARATOR}.
+	 */
+	public static final String[] BOARD_COLUMNS = { "uuid", "patientName", "queueUuid", "queueName", "statusUuid",
+	        "statusName", "priorityUuid", "priorityName", "priorityComment", "sortWeight", "startedAt", "endedAt",
+	        "patientUuid", "birthdate", "gender", "identifiers", "visitUuid", "visitStart", "visitStop", "visitLocationUuid",
+	        "visitLocationName", "visitAttributes", "comingFromUuid", "comingFromName", "previousUuid", "previousStartedAt",
+	        "previousStatusUuid", "previousStatusName", "programs", "totalCount", "signature" };
+	
+	private static String conceptName(String conceptIdColumn) {
+		return "(SELECT cn.name FROM concept_name cn WHERE cn.concept_id = " + conceptIdColumn
+		        + " AND cn.voided = 0 AND cn.locale IN (:locale, 'en') ORDER BY cn.locale = :locale DESC,"
+		        + " cn.locale_preferred DESC, cn.concept_name_type = 'FULLY_SPECIFIED' DESC LIMIT 1)";
+	}
+	
+	/** The board's population filter, against the given queue entry and queue aliases */
+	private static String boardFilter(QueueEntryBoardCriteria criteria, String qe, String q) {
+		StringBuilder sql = new StringBuilder(qe + ".voided = 0");
+		if (criteria.getStartedOnOrAfter() != null) {
+			sql.append(" AND ").append(qe).append(".started_at >= :startedOnOrAfter");
+		}
+		if (!criteria.getStatusUuids().isEmpty()) {
+			sql.append(" AND ").append(qe)
+			        .append(".status IN (SELECT concept_id FROM concept WHERE uuid IN (:statusUuids))");
+		}
+		if (criteria.getServiceUuid() != null) {
+			sql.append(" AND ").append(q).append(".service = (SELECT concept_id FROM concept WHERE uuid = :serviceUuid)");
+		}
+		return sql.toString();
+	}
+	
+	@Override
+	public List<Object[]> getQueueEntryBoardRows(QueueEntryBoardCriteria criteria) {
+		String fs = "CHAR(31)";
+		String is = "CHAR(30)";
+		String page = "SELECT qe.*, q.uuid AS queue_uuid, q.name AS queue_name," + " COUNT(*) OVER () AS total_count,"
+		        + " MAX(COALESCE(qe.date_changed, qe.date_created)) OVER () AS last_changed"
+		        + " FROM queue_entry qe JOIN queue q ON q.queue_id = qe.queue_id"
+		        + " LEFT JOIN visit pv ON pv.visit_id = qe.visit_id" + " WHERE " + boardFilter(criteria, "qe", "q")
+				// Keep only the patient's latest entry in this population (ties broken by id), as the
+				// latestPerPatient search does. The location filter is applied after, like the client did.
+		        + " AND NOT EXISTS (SELECT 1 FROM queue_entry later JOIN queue lq ON lq.queue_id = later.queue_id"
+		        + " WHERE later.patient_id = qe.patient_id AND " + boardFilter(criteria, "later", "lq")
+		        + " AND (later.started_at > qe.started_at OR (later.started_at = qe.started_at"
+		        + " AND later.queue_entry_id > qe.queue_entry_id)))"
+		        + (criteria.getVisitLocationUuid() != null
+		                ? " AND pv.location_id = (SELECT location_id FROM location WHERE uuid = :visitLocationUuid)"
+		                : "")
+		        + " ORDER BY qe.sort_weight DESC, qe.started_at, qe.date_created, qe.queue_entry_id"
+		        + " LIMIT :limit OFFSET :startIndex";
+				
+		String[] select = { "e.uuid",
+		        "(SELECT CONCAT_WS(' ', pn.given_name, pn.middle_name, pn.family_name) FROM person_name pn"
+		                + " WHERE pn.person_id = e.patient_id AND pn.voided = 0 ORDER BY pn.preferred DESC, pn.person_name_id LIMIT 1)",
+		        "e.queue_uuid", "e.queue_name", "st.uuid", conceptName("e.status"), "pr.uuid", conceptName("e.priority"),
+		        "e.priority_comment", "e.sort_weight", "e.started_at", "e.ended_at", "per.uuid", "per.birthdate",
+		        "per.gender",
+		        "(SELECT GROUP_CONCAT(CONCAT_WS(" + fs + ", pi.uuid, pi.identifier, pit.uuid, pit.name)"
+		                + " ORDER BY pi.preferred DESC, pi.patient_identifier_id SEPARATOR " + is + ")"
+		                + " FROM patient_identifier pi JOIN patient_identifier_type pit"
+		                + " ON pit.patient_identifier_type_id = pi.identifier_type"
+		                + " WHERE pi.patient_id = e.patient_id AND pi.voided = 0)",
+		        "v.uuid", "v.date_started", "v.date_stopped", "vl.uuid", "vl.name",
+		        "(SELECT GROUP_CONCAT(CONCAT_WS(" + fs + ", va.uuid, va.value_reference, vat.uuid) SEPARATOR " + is + ")"
+		                + " FROM visit_attribute va JOIN visit_attribute_type vat"
+		                + " ON vat.visit_attribute_type_id = va.attribute_type_id"
+		                + " WHERE va.visit_id = e.visit_id AND va.voided = 0)",
+		        "cf.uuid", "cf.name", "prev.uuid", "prev.started_at", "pst.uuid", conceptName("prev.status"),
+		        "(SELECT GROUP_CONCAT(DISTINCT CONCAT_WS(" + fs + ", prg.uuid, prg.name,"
+		                + " COALESCE(CAST(pp.date_enrolled AS CHAR(30)), '')) SEPARATOR " + is + ")"
+		                + " FROM patient_program pp JOIN program prg ON prg.program_id = pp.program_id"
+		                + " WHERE pp.patient_id = e.patient_id AND pp.voided = 0 AND pp.date_completed IS NULL)",
+		        "e.total_count", "CONCAT(e.total_count, '-', COALESCE(CAST(e.last_changed AS CHAR(30)), '0'))" };
+		StringBuilder columns = new StringBuilder();
+		for (int i = 0; i < select.length; i++) {
+			columns.append(i == 0 ? "" : ", ").append(select[i]).append(" AS ").append(BOARD_COLUMNS[i]);
+		}
+		String sql = "SELECT " + columns + " FROM (" + page + ") e" + " JOIN person per ON per.person_id = e.patient_id"
+		        + " JOIN concept st ON st.concept_id = e.status" + " LEFT JOIN concept pr ON pr.concept_id = e.priority"
+		        + " LEFT JOIN visit v ON v.visit_id = e.visit_id"
+		        + " LEFT JOIN location vl ON vl.location_id = v.location_id"
+		        + " LEFT JOIN queue cf ON cf.queue_id = e.queue_coming_from"
+				// The previous entry, as QueueEntryService#getPreviousQueueEntry defines it: same patient
+				// and visit, in the queue this entry came from, ended when this one started.
+		        + " LEFT JOIN queue_entry prev ON prev.queue_entry_id = (SELECT MIN(p.queue_entry_id) FROM queue_entry p"
+		        + "  WHERE e.queue_coming_from IS NOT NULL AND p.patient_id = e.patient_id"
+		        + "  AND (p.visit_id = e.visit_id OR (p.visit_id IS NULL AND e.visit_id IS NULL)) AND p.queue_id = e.queue_coming_from"
+		        + "  AND p.ended_at = e.started_at AND p.voided = 0)"
+		        + " LEFT JOIN concept pst ON pst.concept_id = prev.status"
+		        + " ORDER BY e.sort_weight DESC, e.started_at, e.date_created, e.queue_entry_id";
+				
+		NativeQuery<Object[]> query = getCurrentSession().createNativeQuery(sql);
+		if (criteria.getStartedOnOrAfter() != null) {
+			query.setParameter("startedOnOrAfter", criteria.getStartedOnOrAfter());
+		}
+		if (!criteria.getStatusUuids().isEmpty()) {
+			query.setParameterList("statusUuids", criteria.getStatusUuids());
+		}
+		if (criteria.getServiceUuid() != null) {
+			query.setParameter("serviceUuid", criteria.getServiceUuid());
+		}
+		if (criteria.getVisitLocationUuid() != null) {
+			query.setParameter("visitLocationUuid", criteria.getVisitLocationUuid());
+		}
+		query.setParameter("locale", criteria.getLocale());
+		query.setParameter("limit", criteria.getLimit());
+		query.setParameter("startIndex", criteria.getStartIndex());
+		return query.list();
 	}
 	
 	/**

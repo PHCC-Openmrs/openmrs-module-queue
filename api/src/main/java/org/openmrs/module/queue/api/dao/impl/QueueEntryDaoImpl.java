@@ -236,7 +236,7 @@ public class QueueEntryDaoImpl extends AbstractBaseQueueDaoImpl<QueueEntry> impl
 		                + " ON vat.visit_attribute_type_id = va.attribute_type_id"
 		                + " WHERE va.visit_id = e.visit_id AND va.voided = 0)",
 		        "cf.uuid", "cf.name", "prev.uuid", "prev.started_at", "pst.uuid", conceptName("prev.status"),
-		        "(SELECT GROUP_CONCAT(DISTINCT CONCAT_WS(" + fs + ", prg.uuid, prg.name,"
+		        "(SELECT GROUP_CONCAT(DISTINCT CONCAT_WS(" + fs + ", pp.uuid, prg.uuid, prg.name,"
 		                + " COALESCE(CAST(pp.date_enrolled AS CHAR(30)), '')) SEPARATOR " + is + ")"
 		                + " FROM patient_program pp JOIN program prg ON prg.program_id = pp.program_id"
 		                + " WHERE pp.patient_id = e.patient_id AND pp.voided = 0 AND pp.date_completed IS NULL)",

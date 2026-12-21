@@ -182,16 +182,30 @@ public class QueueEntryBoardRestController extends BaseRestController {
 			entry.add("previousQueueEntry", null);
 		}
 		
+		// Shaped like the programenrollment resource's custom:(uuid,program:(uuid,name),dateEnrolled)
 		List<SimpleObject> programs = new ArrayList<>();
 		for (String[] f : items(row(row, "programs"))) {
-			SimpleObject program = new SimpleObject();
-			program.add("uuid", f[0]);
-			program.add("name", f.length > 1 ? f[1] : null);
-			program.add("dateEnrolled", f.length > 2 && !f[2].isEmpty() ? f[2] : null);
-			programs.add(program);
+			SimpleObject enrollment = new SimpleObject();
+			enrollment.add("uuid", f[0]);
+			enrollment.add("program", ref(f.length > 1 ? f[1] : null, "name", f.length > 2 ? f[2] : null));
+			enrollment.add("dateEnrolled", f.length > 3 ? timestamp(f[3]) : null);
+			programs.add(enrollment);
 		}
 		entry.add("patientPrograms", programs);
 		return entry;
+	}
+	
+	/** A date the database rendered as text ("yyyy-mm-dd hh:mm:ss[.f]"), in the REST date format */
+	private static Object timestamp(String value) {
+		if (StringUtils.isBlank(value)) {
+			return null;
+		}
+		try {
+			return date(java.sql.Timestamp.valueOf(value.trim()));
+		}
+		catch (IllegalArgumentException e) {
+			return value;
+		}
 	}
 	
 	/** Whole years, as Person#getAge reports them */

@@ -201,8 +201,8 @@ public class QueueEntryDaoImpl extends AbstractBaseQueueDaoImpl<QueueEntry> impl
 	
 	@Override
 	public List<Object[]> getQueueEntryBoardRows(QueueEntryBoardCriteria criteria) {
-		String fs = "CHAR(31)";
-		String is = "CHAR(30)";
+		String fs = "'" + FIELD_SEPARATOR + "'";
+		String is = "'" + ITEM_SEPARATOR + "'";
 		String page = "SELECT qe.*, q.uuid AS queue_uuid, q.name AS queue_name," + " COUNT(*) OVER () AS total_count,"
 		        + " MAX(COALESCE(qe.date_changed, qe.date_created)) OVER () AS last_changed"
 		        + " FROM queue_entry qe JOIN queue q ON q.queue_id = qe.queue_id"

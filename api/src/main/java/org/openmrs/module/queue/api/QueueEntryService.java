@@ -23,6 +23,7 @@ import org.openmrs.Visit;
 import org.openmrs.VisitAttributeType;
 import org.openmrs.annotation.Authorized;
 import org.openmrs.api.APIException;
+import org.openmrs.module.queue.api.search.QueueEntryBoardCriteria;
 import org.openmrs.module.queue.api.search.QueueEntrySearchCriteria;
 import org.openmrs.module.queue.api.sort.SortWeightGenerator;
 import org.openmrs.module.queue.model.Queue;
@@ -85,6 +86,13 @@ public interface QueueEntryService {
 	 *         would throw for (several previous entries match) is left out, so a caller that falls back
 	 *         to that method for missing keys keeps its behaviour.
 	 */
+	/**
+	 * One page of the Service queues board as raw rows, read with a single SQL statement and no entity
+	 * loading. See {@link org.openmrs.module.queue.api.dao.QueueEntryDao#getQueueEntryBoardRows}.
+	 */
+	@Authorized(PrivilegeConstants.GET_QUEUE_ENTRIES)
+	List<Object[]> getQueueEntryBoardRows(@NotNull QueueEntryBoardCriteria criteria);
+	
 	@Authorized(PrivilegeConstants.GET_QUEUE_ENTRIES)
 	Map<Integer, QueueEntry> getPreviousQueueEntries(@NotNull Collection<QueueEntry> queueEntries);
 	

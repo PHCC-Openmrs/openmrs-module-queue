@@ -16,6 +16,7 @@ import java.util.Date;
 import java.util.List;
 
 import org.openmrs.Patient;
+import org.openmrs.module.queue.api.search.QueueEntryBoardCriteria;
 import org.openmrs.module.queue.api.search.QueueEntrySearchCriteria;
 import org.openmrs.module.queue.model.Queue;
 import org.openmrs.module.queue.model.QueueEntry;
@@ -57,4 +58,12 @@ public interface QueueEntryDao extends BaseQueueDao<QueueEntry> {
 	 * @return true if the update succeeded, false if the entry was modified by another transaction
 	 */
 	boolean updateIfUnmodified(QueueEntry queueEntry, Date expectedDateChanged);
+	
+	/**
+	 * One page of the Service queues board, read with a single native SQL statement: each row holds
+	 * every field the board shows for one queue entry, its patient's identifiers, its visit's
+	 * attributes, its previous entry and its patient's active program enrollments, plus the total row
+	 * count and a change signature. See {@code QueueEntryDaoImpl#BOARD_COLUMNS} for the order.
+	 */
+	List<Object[]> getQueueEntryBoardRows(QueueEntryBoardCriteria criteria);
 }

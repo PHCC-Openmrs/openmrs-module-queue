@@ -44,6 +44,7 @@ import org.openmrs.api.context.Context;
 import org.openmrs.api.impl.BaseOpenmrsService;
 import org.openmrs.module.queue.api.QueueEntryService;
 import org.openmrs.module.queue.api.dao.QueueEntryDao;
+import org.openmrs.module.queue.api.search.QueueEntryBoardCriteria;
 import org.openmrs.module.queue.api.search.QueueEntrySearchCriteria;
 import org.openmrs.module.queue.api.sort.SortWeightGenerator;
 import org.openmrs.module.queue.model.Queue;
@@ -324,6 +325,12 @@ public class QueueEntryServiceImpl extends BaseOpenmrsService implements QueueEn
 		} else {
 			return null;
 		}
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Object[]> getQueueEntryBoardRows(@NotNull QueueEntryBoardCriteria criteria) {
+		return dao.getQueueEntryBoardRows(criteria);
 	}
 	
 	@Override
